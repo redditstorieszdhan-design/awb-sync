@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AWB Sync</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #0f1f33 0%, #0a1420 60%, #060c14 100%);
+    color: #e8eef7;
+    min-height: 100vh;
+    padding: 40px 20px;
+  }
+  .card {
+    max-width: 720px;
+    margin: 0 auto;
+    background: rgba(15, 26, 43, 0.55);
+    border: 1px solid rgba(120, 160, 220, 0.18);
+    border-radius: 20px;
+    padding: 40px;
+  }
+  .header { display: flex; align-items: center; gap: 18px; margin-bottom: 20px; }
+  .icon {
+    width: 60px; height: 60px; border-radius: 14px;
+    background: #16283f;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px;
+  }
+  h1 { font-size: 32px; letter-spacing: 1px; }
+  .subtitle { color: #7ea0cc; letter-spacing: 2px; font-size: 13px; margin-top: 4px; }
+  hr { border: none; border-top: 1px solid rgba(120,160,220,0.18); margin: 24px 0; }
+
+  .status-box {
+    border: 1px solid rgba(120,160,220,0.25);
+    border-radius: 14px;
+    padding: 24px;
+    display: flex; align-items: flex-start; gap: 16px;
+    margin-bottom: 28px;
+  }
+  .dot {
+    width: 14px; height: 14px; border-radius: 50%;
+    background: #2ee6a8; margin-top: 6px; flex-shrink: 0;
+    box-shadow: 0 0 12px #2ee6a8;
+  }
+  .dot.error { background: #ff5c5c; box-shadow: 0 0 12px #ff5c5c; }
+  #statusTitle { font-size: 20px; font-weight: 700; letter-spacing: 1px; }
+  #statusText { color: #9db3cf; margin-top: 6px; font-size: 14px; }
+  #statusText.error { color: #ff8a8a; }
+
+  .queue-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 12px;
+  }
+  .queue-header h2 { font-size: 15px; letter-spacing: 1px; color: #9db3cf; text-transform: uppercase; }
+  .clear-btn {
+    background: none; border: 1px solid rgba(120,160,220,0.3);
+    color: #9db3cf; font-size: 12px; padding: 6px 12px;
+    border-radius: 8px; cursor: pointer;
+  }
+  .clear-btn:hover { border-color: #ff8a8a; color: #ff8a8a; }
+
+  #queueList { display: flex; flex-direction: column; gap: 10px; }
+  .empty-state { color: #5c7396; font-size: 14px; padding: 20px 0; text-align: center; }
+
+  .queue-item {
+    display: flex; justify-content: space-between; align-items: center;
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(120,160,220,0.15);
+    border-radius: 12px;
+    padding: 14px 18px;
+  }
+  .queue-item .awb-num { font-size: 18px; font-weight: 700; letter-spacing: 0.5px; }
+  .queue-item .awb-time { font-size: 12px; color: #5c7396; margin-top: 2px; }
+  .track-btn {
+    background: #2ee6a8; color: #06251c; border: none;
+    font-weight: 700; padding: 10px 18px; border-radius: 10px;
+    cursor: pointer; font-size: 13px; letter-spacing: 0.5px;
+  }
+  .track-btn:hover { background: #4ff2bb; }
+  .track-btn.done { background: rgba(120,160,220,0.2); color: #9db3cf; }
+
+  .footer-text {
+    text-align: center; color: #4a6285; font-size: 11px;
+    letter-spacing: 2px; margin-top: 32px;
+  }
+
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: #2ee6a8; color: #06251c; font-weight: 700;
+    padding: 12px 22px; border-radius: 10px; font-size: 14px;
+    opacity: 0; transition: opacity 0.3s;
+    pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div class="header">
+    <div class="icon">✈</div>
+    <div>
+      <h1>AWB SYNC</h1>
+      <div class="subtitle">AIR FREIGHT TRACKING SYSTEM</div>
+    </div>
+  </div>
+
+  <hr>
+
+  <div class="status-box">
+    <div class="dot" id="statusDot"></div>
+    <div>
+      <div id="statusTitle">READY — WAITING FOR SCAN</div>
+      <div id="statusText">Scan an Air Waybill using your mobile device</div>
+    </div>
+  </div>
+
+  <div class="queue-header">
+    <h2>Scanned AWBs</h2>
+    <button class="clear-btn" onclick="clearQueue()">Clear all</button>
+  </div>
+
+  <div id="queueList">
+    <div class="empty-state" id="emptyState">No AWBs scanned yet</div>
+  </div>
+
+  <div class="footer-text">SECURE AWB PROCESSING • LIVE SYNC</div>
+</div>
+
+<div class="toast" id="toast">Copied — opening Track-Trace…</div>
+
+<script>
+const API = "/.netlify/functions/get-awb";
+
+let lastRequest = null;
+let processing = false;
+let queue = []; // { id, formatted, digits, time, tracked }
+
+function setStatus(title, text, isError) {
+  document.getElementById("statusTitle").textContent = title;
+  document.getElementById("statusText").textContent = text;
+  document.getElementById("statusText").classList.toggle("error", !!isError);
+  document.getElementById("statusDot").classList.toggle("error", !!isError);
+}
+
+async function getLatestRecord() {
+  const response = await fetch(API + "?_=" + Date.now(), {
+    method: "GET",
+    cache: "no-store",
+    headers: { "Accept": "application/json" }
+  });
+  if (!response.ok) {
+    throw new Error("Connection failed: HTTP " + response.status);
+  }
+  return await response.json(); // { awb, id, time } or null
+}
+
+async function checkForAWB() {
+  if (processing) return;
+  try {
+    const record = await getLatestRecord();
+    setStatus("READY — WAITING FOR SCAN", "Scan an Air Waybill using your mobile device", false);
+
+    if (!record) return;
+    if (record.id === lastRequest) return;
+
+    lastRequest = record.id;
+
+    const rawAWB = record.awb || "";
+    if (!rawAWB) return;
+
+    addToQueue(rawAWB, record.id);
+  } catch (error) {
+    console.error(error);
+    setStatus("CONNECTION ERROR", error.message, true);
+  }
+}
+
+function addToQueue(rawAWB, uuid) {
+  const digits = String(rawAWB).replace(/\D/g, "");
+  if (digits.length !== 11) {
+    console.log("Invalid AWB:", rawAWB);
+    return;
+  }
+  const formatted = digits.substring(0, 3) + "-" + digits.substring(3);
+
+  // avoid duplicate entries
+  if (queue.some(item => item.id === uuid)) return;
+
+  queue.unshift({
+    id: uuid,
+    formatted: formatted,
+    digits: digits,
+    time: new Date().toLocaleTimeString(),
+    tracked: false
+  });
+
+  renderQueue();
+}
+
+function renderQueue() {
+  const list = document.getElementById("queueList");
+  const empty = document.getElementById("emptyState");
+
+  if (queue.length === 0) {
+    list.innerHTML = "";
+    list.appendChild(empty);
+    return;
+  }
+
+  list.innerHTML = "";
+  queue.forEach(item => {
+    const row = document.createElement("div");
+    row.className = "queue-item";
+    row.innerHTML = `
+      <div>
+        <div class="awb-num">${item.formatted}</div>
+        <div class="awb-time">Scanned ${item.time}</div>
+      </div>
+      <button class="track-btn ${item.tracked ? "done" : ""}" data-id="${item.id}">
+        ${item.tracked ? "Opened ✓" : "Track"}
+      </button>
+    `;
+    row.querySelector(".track-btn").addEventListener("click", () => trackItem(item));
+    list.appendChild(row);
+  });
+}
+
+async function trackItem(item) {
+  try {
+    await navigator.clipboard.writeText(item.formatted);
+  } catch (e) {
+    console.warn("Clipboard copy failed", e);
+  }
+  showToast("Copied " + item.formatted + " — opening Track-Trace…");
+  window.open("https://www.track-trace.com/aircargo", "_blank");
+
+  item.tracked = true;
+  renderQueue();
+}
+
+function clearQueue() {
+  queue = [];
+  renderQueue();
+}
+
+function showToast(msg) {
+  const toast = document.getElementById("toast");
+  toast.textContent = msg;
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 2500);
+}
+
+async function initialize() {
+  try {
+    const record = await getLatestRecord();
+    if (record) lastRequest = record.id;
+  } catch (error) {
+    console.error("Initial connection:", error);
+    setStatus("CONNECTION ERROR", error.message, true);
+  }
+  renderQueue();
+  setInterval(checkForAWB, 1500);
+}
+
+initialize();
+</script>
+
+</body>
+</html>
